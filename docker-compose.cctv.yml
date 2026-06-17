@@ -1,0 +1,44 @@
+# =============================================================================
+# Deployment compose for the Frigate CCTV setup (Google Coral + 6 cameras).
+# Run with:  docker compose -f docker-compose.cctv.yml up -d
+#
+# This is a DEPLOYMENT file (uses the published image), separate from the
+# repo's docker-compose.yml which is for developing Frigate itself.
+# =============================================================================
+services:
+  frigate:
+    container_name: frigate
+    image: ghcr.io/blakeblackshear/frigate:stable
+    restart: unless-stopped
+    privileged: true              # simplest path for Coral USB; see note below
+    shm_size: "256mb"             # raise if you have many/high-res cameras:
+                                  # ~= (width*height*1.5*9 + 270480)/1048576 MB per camera
+    devices:
+      # ---- Google Coral ----
+      - /dev/bus/usb:/dev/bus/usb     # USB Coral
+      # - /dev/apex_0:/dev/apex_0     # PCIe / M.2 Coral (comment out the USB line)
+      # ---- Optional: Intel/AMD GPU for video DECODING (not detection) ----
+      # - /dev/dri:/dev/dri
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ./config:/config                       # contains config.yml
+      - ./storage:/media/frigate               # recordings + snapshots (use a big disk!)
+      - type: tmpfs                            # reduces wear on SD/SSD
+        target: /tmp/cache
+        tmpfs:
+          size: 1000000000
+    ports:
+      - "8971:8971"    # authenticated UI / API (recommended entry point)
+      - "5000:5000"    # internal unauthenticated UI (bind to localhost in prod)
+      - "8554:8554"    # RTSP restream (go2rtc)
+      - "8555:8555/tcp"  # WebRTC
+      - "8555:8555/udp"  # WebRTC
+    environment:
+      # --- Secrets: set these in a .env file next to this compose file ---
+      FRIGATE_RTSP_PASSWORD: "${FRIGATE_RTSP_PASSWORD}"
+      FRIGATE_MQTT_USER: "${FRIGATE_MQTT_USER}"
+      FRIGATE_MQTT_PASSWORD: "${FRIGATE_MQTT_PASSWORD}"
+
+# NOTE on Coral USB: `privileged: true` is the no-fuss option. To avoid it,
+# drop privileged and instead add the right udev rules + a device mapping for
+# the specific USB bus, per https://docs.frigate.video/troubleshooting/edgetpu
