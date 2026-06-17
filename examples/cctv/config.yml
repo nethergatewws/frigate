@@ -1,0 +1,306 @@
+# =============================================================================
+# Frigate NVR configuration
+# Tailored for: Google Coral (Edge TPU) detector · 6 cameras · home security
+# Schema version: 0.17
+#
+# HOW TO USE
+#   1. Replace every CHANGE_ME / camera IP / stream path below.
+#   2. Put your RTSP password in a Frigate secret, NOT in this file:
+#        - set the env var FRIGATE_RTSP_PASSWORD in docker-compose
+#          (see docker-compose.cctv.yml), then reference it as
+#          {FRIGATE_RTSP_PASSWORD} below.
+#   3. Validate in the UI: Settings → check config, or restart Frigate.
+#
+# Tip: only override what differs from the defaults. This file is fully
+#      commented so you can delete anything you don't need.
+# =============================================================================
+
+version: "0.17-0"
+
+# -----------------------------------------------------------------------------
+# MQTT — optional but recommended (Home Assistant integration, automations).
+# If you don't run a broker, set enabled: False and delete the rest.
+# -----------------------------------------------------------------------------
+mqtt:
+  enabled: True
+  host: CHANGE_ME_MQTT_HOST        # e.g. 192.168.1.10 or "mqtt"
+  port: 1883
+  topic_prefix: frigate
+  # Credentials should come from env vars / secrets, not be hard-coded:
+  user: "{FRIGATE_MQTT_USER}"
+  password: "{FRIGATE_MQTT_PASSWORD}"
+  stats_interval: 60
+
+# -----------------------------------------------------------------------------
+# Detectors — Google Coral Edge TPU.
+#   USB Coral:  device: usb   (or usb:0 / usb:1 if you have several)
+#   PCIe/M.2:   device: pci   (or pci:0 / pci:1)
+# Pick ONE of the lines below. A single Coral comfortably runs ~6 cameras
+# at 5 fps detect.
+# -----------------------------------------------------------------------------
+detectors:
+  coral:
+    type: edgetpu
+    device: usb          # <-- change to "pci" for an M.2 / PCIe Coral
+
+# -----------------------------------------------------------------------------
+# Detection model. The default MobileDet model shipped with Frigate is the
+# right choice for the Edge TPU, so this block can usually be omitted.
+# Left here (commented) for clarity.
+# -----------------------------------------------------------------------------
+# model:
+#   width: 320
+#   height: 320
+
+# -----------------------------------------------------------------------------
+# FFmpeg — hardware-accelerated video DECODING.
+# The Coral only does object *detection*; decoding 6 streams still needs CPU
+# or a GPU. Picking the wrong preset breaks playback, so this is left OFF by
+# default. Uncomment the ONE preset that matches your host hardware:
+#
+#   preset-vaapi          Intel/AMD iGPU (most common, generic VAAPI)
+#   preset-intel-qsv-h264 Intel QuickSync (often faster than VAAPI on Intel)
+#   preset-nvidia         NVIDIA GPU (NVDEC)
+#   preset-rpi-64-h264    Raspberry Pi 4/5 64-bit
+#
+# Requires passing /dev/dri (Intel/AMD) or the NVIDIA runtime to the container.
+# -----------------------------------------------------------------------------
+ffmpeg:
+  # hwaccel_args: preset-vaapi
+  # Reconnect/robustness tuning is handled by the input preset below.
+
+# -----------------------------------------------------------------------------
+# go2rtc — restream each camera once and share it with detect + record +
+# live view. This avoids hammering the camera with multiple connections and
+# enables low-latency WebRTC/MSE in the UI.
+#
+# Each entry: pull the camera's MAIN (high-res) and SUB (low-res) streams.
+# Use the SUB stream for detection (cheap) and the MAIN stream for recording.
+# Update the URLs for your camera brand — examples for common brands below.
+# -----------------------------------------------------------------------------
+go2rtc:
+  streams:
+    # ---- Front Door ----
+    front_door:
+      - rtsp://CHANGE_ME_USER:{FRIGATE_RTSP_PASSWORD}@192.168.1.101:554/main
+    front_door_sub:
+      - rtsp://CHANGE_ME_USER:{FRIGATE_RTSP_PASSWORD}@192.168.1.101:554/sub
+
+    # ---- Driveway ----
+    driveway:
+      - rtsp://CHANGE_ME_USER:{FRIGATE_RTSP_PASSWORD}@192.168.1.102:554/main
+    driveway_sub:
+      - rtsp://CHANGE_ME_USER:{FRIGATE_RTSP_PASSWORD}@192.168.1.102:554/sub
+
+    # ---- Backyard ----
+    backyard:
+      - rtsp://CHANGE_ME_USER:{FRIGATE_RTSP_PASSWORD}@192.168.1.103:554/main
+    backyard_sub:
+      - rtsp://CHANGE_ME_USER:{FRIGATE_RTSP_PASSWORD}@192.168.1.103:554/sub
+
+    # ---- Garage ----
+    garage:
+      - rtsp://CHANGE_ME_USER:{FRIGATE_RTSP_PASSWORD}@192.168.1.104:554/main
+    garage_sub:
+      - rtsp://CHANGE_ME_USER:{FRIGATE_RTSP_PASSWORD}@192.168.1.104:554/sub
+
+    # ---- Side Gate ----
+    side_gate:
+      - rtsp://CHANGE_ME_USER:{FRIGATE_RTSP_PASSWORD}@192.168.1.105:554/main
+    side_gate_sub:
+      - rtsp://CHANGE_ME_USER:{FRIGATE_RTSP_PASSWORD}@192.168.1.105:554/sub
+
+    # ---- Back Door ----
+    back_door:
+      - rtsp://CHANGE_ME_USER:{FRIGATE_RTSP_PASSWORD}@192.168.1.106:554/main
+    back_door_sub:
+      - rtsp://CHANGE_ME_USER:{FRIGATE_RTSP_PASSWORD}@192.168.1.106:554/sub
+
+# =============================================================================
+# GLOBAL DEFAULTS
+# Everything below is applied to every camera unless overridden per-camera.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Detection settings (applied to the SUB/low-res stream).
+# 5 fps is the sweet spot for the Edge TPU: responsive without wasting cycles.
+# -----------------------------------------------------------------------------
+detect:
+  enabled: True
+  fps: 5
+  # width/height are auto-detected from the stream in 0.17; set explicitly
+  # per-camera only if auto-detection picks the wrong values.
+
+# -----------------------------------------------------------------------------
+# Objects — home security focus: people and vehicles.
+# -----------------------------------------------------------------------------
+objects:
+  track:
+    - person
+    - car
+    - bicycle
+    - motorcycle
+    - dog
+    - cat
+  filters:
+    person:
+      min_score: 0.5
+      threshold: 0.7
+    car:
+      min_score: 0.5
+      threshold: 0.7
+
+# -----------------------------------------------------------------------------
+# Review — what counts as an "alert" (high priority) vs "detection".
+# Alerts here = person or car. Tune per camera with zones below.
+# -----------------------------------------------------------------------------
+review:
+  alerts:
+    labels:
+      - person
+      - car
+  detections:
+    labels:
+      - person
+      - car
+      - bicycle
+      - motorcycle
+      - dog
+      - cat
+
+# -----------------------------------------------------------------------------
+# Recording.
+#   continuous.days: 0  -> no 24/7 recording (saves disk).
+#   alerts/detections   -> keep clips of activity for 30 / 14 days.
+# Bump continuous.days if you want round-the-clock footage.
+# -----------------------------------------------------------------------------
+record:
+  enabled: True
+  expire_interval: 60
+  sync_recordings: False
+  continuous:
+    days: 0
+  alerts:
+    pre_capture: 5
+    post_capture: 5
+    retain:
+      days: 30
+      mode: motion
+  detections:
+    pre_capture: 5
+    post_capture: 5
+    retain:
+      days: 14
+      mode: motion
+
+# -----------------------------------------------------------------------------
+# Snapshots — JPEG of each tracked object (used in UI + notifications).
+# -----------------------------------------------------------------------------
+snapshots:
+  enabled: True
+  timestamp: False
+  bounding_box: True
+  retain:
+    default: 14
+    objects:
+      person: 30
+
+# -----------------------------------------------------------------------------
+# Motion — sane defaults. Draw motion masks per camera (timestamps, trees,
+# busy streets) in the UI to cut false positives and save CPU.
+# -----------------------------------------------------------------------------
+motion:
+  improve_contrast: True
+
+# -----------------------------------------------------------------------------
+# Birdseye — combined overview of active cameras on the dashboard.
+# -----------------------------------------------------------------------------
+birdseye:
+  enabled: True
+  mode: objects        # only show cameras with active objects
+
+# =============================================================================
+# CAMERAS
+# Each camera consumes the restreamed go2rtc URLs defined above.
+#   detect role -> sub stream (low-res, cheap)
+#   record role -> main stream (full quality)
+# Add per-camera zones / masks in the Frigate UI; they get written back here.
+# =============================================================================
+cameras:
+  front_door:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/front_door_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+        - path: rtsp://127.0.0.1:8554/front_door
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+    # Example zone — uncomment and adjust coordinates in the UI:
+    # zones:
+    #   porch:
+    #     coordinates: 0.0,1.0,0.0,0.5,1.0,0.5,1.0,1.0
+    #     objects:
+    #       - person
+
+  driveway:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/driveway_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+        - path: rtsp://127.0.0.1:8554/driveway
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+
+  backyard:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/backyard_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+        - path: rtsp://127.0.0.1:8554/backyard
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+
+  garage:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/garage_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+        - path: rtsp://127.0.0.1:8554/garage
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+
+  side_gate:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/side_gate_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+        - path: rtsp://127.0.0.1:8554/side_gate
+          input_args: preset-rtsp-restream
+          roles:
+            - record
+
+  back_door:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/back_door_sub
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+        - path: rtsp://127.0.0.1:8554/back_door
+          input_args: preset-rtsp-restream
+          roles:
+            - record
